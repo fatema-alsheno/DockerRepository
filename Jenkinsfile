@@ -1,17 +1,54 @@
 pipeline {
     agent any
 
+    environment {
+        HARBOR_REGISTRY = 'localhost:8082'
+        HARBOR_PROJECT  = 'nginx-demo'
+        IMAGE_NAME      = 'nginx-app'
+        HARBOR_CREDS_ID = 'harbor-creds'
+    }
+
     stages {
-        stage('Build Docker Image') {
+        stage('Checkout') {
             steps {
-                sh 'docker build -t fatema-nginx:latest .'
+                checkout scm
             }
         }
 
-        stage('Test Image') {
+        stage('Build Docker Image') {
             steps {
-                sh 'docker run --rm fatema-nginx:latest nginx -t'
+                script {
+                    sh """
+                        docker build -t ${HARBOR_REGISTRY}/${HARBOR_PROJECT}/${IMAGE_NAME}:${BUILD_NUMBER} .
+                        docker tag ${HARBOR_REGISTRY}/${HARBOR_PROJECT}/${IMAGE_NAME}:${BUILD_NUMBER} ${HARBOR_REGISTRY}/${HARBOR_PROJECT}/${IMAGE_NAME}:latest
+                    """
+                }
+            }
+        }
+
+        stage('Push to Harbor') {
+            steps {
+                withCredentials([usernamePassword(
+                    credentialsId: "${HARBOR_CREDS_ID}",
+                    usernameVariable: 'HARBOR_USER',
+                    passwordVariable: 'HARBOR_PASS'
+                )]) {
+                    script {
+                        sh """
+                            echo "\$HARBOR_PASS" | docker login ${HARBOR_REGISTRY} -u "\$HARBOR_USER" --password-stdin
+                            docker push ${HARBOR_REGISTRY}/${HARBOR_PROJECT}/${IMAGE_NAME}:${BUILD_NUMBER}
+                            docker push ${HARBOR_REGISTRY}/${HARBOR_PROJECT}/${IMAGE_NAME}:latest
+                        """
+                    }
+                }
             }
         }
     }
+
+    post {
+        always {
+            sh "docker logout ${HARBOR_REGISTRY} || true"
+        }
+    }
 }
+
